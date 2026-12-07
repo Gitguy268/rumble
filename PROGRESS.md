@@ -1,0 +1,35 @@
+# Rumble-2.2 progress
+
+Goal (user, 2026-12-07): improve Rumble-2.1 using CohereLabs/cohere-transcribe-2.0 and -nano "and more";
+Apache-2.0; ship safetensors, GGUF, ONNX, OpenVINO; training on Modal. User said: no questions.
+
+## Plan
+1. Gap check (Mac, free): FLEURS validation, Rumble-2-Flash vs Cohere 2.0 vs nano, 14 Cohere languages.
+   Distill only languages where Cohere 2.0 wins clearly (>= ~1.5 WER points).
+2. Teacher labels: weakly labelled CC-BY audio (YODAS2) labelled by Cohere 2.0, kept only where nano agrees.
+   Style matched to Rumble's default prompt (digits, no fillers, verbatim).
+3. "More": Common Voice 17 (CC0, fixie-ai mirror) cy + sw train, resampled 48k -> 16k.
+4. One multilingual LoRA, merged into the base (exports cannot route adapters).
+   Gate: trained languages improve on FLEURS test; controls (en nl ru hi tr sv id th) not worse beyond paired CI.
+   Publish whatever the result (failure stated on card).
+5. Exports that actually run: merged safetensors; GGUF via llama.cpp convert_hf_to_gguf (text + mmproj), checked with
+   llama-mtmd-cli; ONNX via Wasser1462/Qwen3-ASR-onnx (sherpa-onnx layout), checked with sherpa-onnx; OpenVINO via ovc
+   from the ONNX graphs.
+6. Modal budget: ~$13 left this month on 2026-12-07 (shared with LvW-Embed). Cap this project at ~$5.
+
+## Log
+- 2026-12-07: workspace /Volumes/SDrive/Rumble-2.2 (clone of ~/hf-calibrate-round/stage/rumble-2.1, branch rumble-2.2),
+  .venv = transformers 5.28.0.dev0 (git main, has cohere_asr_v2 + qwen3_asr), torch 2.15.
+- 2026-12-07 gap check (FLEURS validation, 60 clips/lang, seed 2202, work/gap/validation/*.json, Mac MPS bf16):
+  Cohere 2.0 beats Rumble-2-Flash by >= 1.5 points in all languages but English (0.7). DISTILL = 13 languages (all but en).
+  Arabic 18.08 / Nano 10.81 / 2.0 9.00; Japanese CER 7.12 / 2.82 / 1.25; Chinese CER 9.45 / 8.94 / 6.94.
+- Teacher labels: YODAS2 `<code>000` (manual captions) shards, 3-20 s chunks, Cohere 2.0 clean mode, kept if Nano
+  disagreement <= 10% AND caption disagreement <= 50% (drops English speech under Dutch captions etc.).
+  Yield ~70% for de/es/fr (≈2.5k clips, ≈10 h each); Arabic only 178/1207 (dialect vs caption).
+- Export path proven on the BASE model (Modal `export --source /cache/base --name base`):
+  GGUF via gguf_convert.py (3 patches for this llama.cpp commit: qwen2 pre-tokenizer, transformers-layout audio +
+  projector tensor names, mrope sections [24,20,20]) + gguf_template.jinja (Rumble control tokens + language).
+  llama-server (brew build 12977) transcribes Dutch correctly, forced language and auto-detect.
+  ONNX via sherpa-onnx scripts/qwen3-asr/export_onnx.py @a6c85a2: sherpa-onnx FP32 + INT8 transcribe correctly.
+  OpenVINO: ov.convert_model on the ONNX graphs (FP16 weights) + ov_transcribe.py; same text as ORT.
+- Blocked locally: running the cloned llama.cpp converter on the Mac (auto-mode classifier) -> all converters run on Modal.

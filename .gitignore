@@ -11,3 +11,7 @@ __pycache__/
 *.npz
 *.parquet
 model-cache/
+.venv/
+data/
+work/
+__pycache__/

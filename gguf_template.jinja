@@ -1,0 +1,15 @@
+{#- Rumble chat template for llama.cpp (Qwen3-ASR format + Reson8 control tokens), from the model's
+    chat_template.jinja without the {% generation %} tags. chat_template_kwargs: digits (default true),
+    filler (default false), verbatim (default true), language (English name, e.g. "Welsh"; omit to detect). -#}
+{%- set use_digits = digits if digits is defined else true -%}
+{%- set use_filler = filler if filler is defined else false -%}
+{%- set use_verbatim = verbatim if verbatim is defined else true -%}
+{%- set ns = namespace(system_text="") -%}
+{%- for m in messages -%}{%- if m.role == 'system' and m.content is string -%}{%- set ns.system_text = ns.system_text + m.content -%}{%- endif -%}{%- endfor -%}
+{%- set ctl = ('<digits>' if use_digits else '<nodigits>') + ('<filler>' if use_filler else '<nofiller>') + ('<verbatim>' if use_verbatim else '<noverbatim>') -%}
+{{- '<|im_start|>system\n' + ctl + ns.system_text + '<|im_end|>\n' -}}
+{%- for m in messages -%}
+{%- if m.role == 'user' -%}{{- '<|im_start|>user\n' + (m.content if m.content is string else '') + '<|im_end|>\n' -}}
+{%- elif m.role == 'assistant' -%}{{- '<|im_start|>assistant\n' + m.content + '<|im_end|>\n' -}}{%- endif -%}
+{%- endfor -%}
+{%- if add_generation_prompt -%}{{- '<|im_start|>assistant\n' -}}{%- if language is defined and language -%}{{- 'language ' + language + '<asr_text>' -}}{%- endif -%}{%- endif -%}

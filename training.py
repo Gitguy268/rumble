@@ -1,4 +1,5 @@
 import io
+import os
 import json
 import random
 import unicodedata
@@ -13,7 +14,7 @@ from rapidfuzz.distance import Levenshtein
 from settings import BASE, REV, DATA, DATA_REV, LANGUAGES, CONTROLS, SEED
 from rumble import decode, load_base, load_route, prompt_for
 
-ROOT = Path("/cache")
+ROOT = Path(os.environ.get("RUMBLE_ROOT", "/cache"))
 OUT = ROOT / "results"
 
 
@@ -30,9 +31,11 @@ def read_split(locale, split):
 
 
 def wave(row):
-    x, rate = sf.read(io.BytesIO(row["audio"]["bytes"]), dtype="float32")
-    if rate != 16000 or x.ndim != 1:
-        raise ValueError(f"Unexpected audio for {row['path']}")
+    x, rate = sf.read(io.BytesIO(row["audio"]["bytes"]), dtype="float32", always_2d=True)
+    x = x.mean(1)
+    if rate != 16000:  # Common Voice is 48 kHz MP3
+        import librosa
+        x = librosa.resample(x, orig_sr=rate, target_sr=16000)
     return x
 
 
@@ -44,7 +47,13 @@ def upstream_decode(model, processor, waves, language):
     return processor.decode(ids[:, inputs.input_ids.shape[1]:], return_format="transcription_only")
 
 
-def score(model, processor, rows, language, logfile, decoder=decode):
+def tokens(text, chars=False):
+    # Chinese, Japanese and Korean are scored by character (CER), as on FLEURS leaderboards.
+    words = norm(text)
+    return list("".join(words)) if chars else words
+
+
+def score(model, processor, rows, language, logfile, decoder=decode, chars=False):
     errors = words = 0
     ordered = sorted(rows, key=lambda row: row["num_samples"])
     with logfile.open("w") as file:
@@ -53,8 +62,8 @@ def score(model, processor, rows, language, logfile, decoder=decode):
             outputs = decoder(model, processor, [wave(row) for row in batch], language)
             for row, output in zip(batch, outputs, strict=True):
                 reference = row["raw_transcription"]
-                reference_words = norm(reference)
-                distance = Levenshtein.distance(reference_words, norm(output))
+                reference_words = tokens(reference, chars)
+                distance = Levenshtein.distance(reference_words, tokens(output, chars))
                 errors += distance
                 words += len(reference_words)
                 file.write(json.dumps(dict(path=Path(row["path"]).name, reference=reference,
@@ -65,10 +74,12 @@ def score(model, processor, rows, language, logfile, decoder=decode):
     return result
 
 
-def supervised_batch(model, processor, batch, prompt):
+def supervised_batch(model, processor, batch, prompt=None):
     # The ASR delimiter is a special token. Supervise only the transcript and the end token.
+    # Without a fixed prompt each row carries its own language (mixed-language batches).
     separator_id = processor.tokenizer.convert_tokens_to_ids("<asr_text>")
-    texts = [prompt + row["raw_transcription"].strip() + "<|im_end|>" for row in batch]
+    texts = [(prompt or prompt_for(processor, row["language"])) + row["raw_transcription"].strip() + "<|im_end|>"
+             for row in batch]
     inputs = processor(text=texts, audio=[wave(row) for row in batch], sampling_rate=16000,
                        padding=True, return_tensors="pt").to(model.device, dtype=model.dtype)
     ids = inputs.input_ids
