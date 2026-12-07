@@ -56,6 +56,14 @@ def tokens(text, chars=False):
 def score(model, processor, rows, language, logfile, decoder=decode, chars=False):
     errors = words = 0
     ordered = sorted(rows, key=lambda row: row["num_samples"])
+    if logfile.exists():  # resume: a finished log for the same clips is reused
+        done = [json.loads(line) for line in logfile.open()]
+        if [d["path"] for d in done] == [Path(row["path"]).name for row in ordered]:
+            result = dict(utterances=len(rows), errors=sum(d["errors"] for d in done),
+                          words=sum(d["words"] for d in done))
+            result["wer_pct"] = 100*result["errors"]/result["words"]
+            print(logfile.name, result, "(reused)", flush=True)
+            return result
     with logfile.open("w") as file:
         for i in range(0, len(ordered), 12):
             batch = ordered[i:i+12]

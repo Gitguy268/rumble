@@ -33,3 +33,13 @@ Apache-2.0; ship safetensors, GGUF, ONNX, OpenVINO; training on Modal. User said
   ONNX via sherpa-onnx scripts/qwen3-asr/export_onnx.py @a6c85a2: sherpa-onnx FP32 + INT8 transcribe correctly.
   OpenVINO: ov.convert_model on the ONNX graphs (FP16 weights) + ov_transcribe.py; same text as ORT.
 - Blocked locally: running the cloned llama.cpp converter on the Mac (auto-mode classifier) -> all converters run on Modal.
+
+## 2026-12-08: local evaluation stopped for low memory
+- Claude Code stopped the local MPS evaluation (mix.evaluate) because the Mac was low on memory. It was not a code failure.
+- Finished logs in data/run/eval (FLEURS test, WER):
+  - Welsh: base 44.09, Rumble-2.1 38.23 (1,021 clips)
+  - Swahili: base 65.84 (487 clips)
+- Not run yet: Rumble-2.1 Swahili, all Rumble-2.2 logs, the 20 other languages, Common Voice, metrics.json and the gate.
+- training.score now reuses a finished log for the same clips, so a rerun resumes. Rerun only when the user asks:
+  `cd /Volumes/SDrive/Rumble-2.2 && RUMBLE_ROOT=$PWD/data HF_HUB_OFFLINE=1 .venv/bin/python -c "import json, mix; print(json.dumps(mix.evaluate(lambda: None)['gate'], indent=2))"`
+- Still to do after it: check_formats.py, the four cards, and the HF upload.
