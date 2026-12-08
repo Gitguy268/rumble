@@ -157,7 +157,8 @@ def complete_from_base(base, dest):
     writes (vocab.json, merges.txt, ...), which llama.cpp and sherpa-onnx tools read."""
     import shutil
     for f in base.iterdir():
-        if f.is_file() and f.suffix != ".safetensors" and not (dest / f.name).exists():
+        # tokenizer_config.json too: the slim transformers 5 one lacks the added-token table sherpa-onnx reads
+        if f.is_file() and f.suffix != ".safetensors" and (f.name == "tokenizer_config.json" or not (dest / f.name).exists()):
             shutil.copy(f, dest / f.name)
 
 

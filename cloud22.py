@@ -135,7 +135,7 @@ def export_formats(source: str = "/cache/run/merged", name: str = "Rumble-2.2"):
     import subprocess
     from pathlib import Path
     for f in Path("/cache/base").iterdir():  # same as mix.complete_from_base (this image has no project deps)
-        if f.is_file() and f.suffix != ".safetensors" and not (Path(source) / f.name).exists():
+        if f.is_file() and f.suffix != ".safetensors" and (f.name == "tokenizer_config.json" or not (Path(source) / f.name).exists()):
             shutil.copy(f, Path(source) / f.name)
     out = Path("/cache/export") / name
     gguf, onnx = out / "gguf", out / "onnx"

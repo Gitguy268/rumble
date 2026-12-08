@@ -43,3 +43,22 @@ Apache-2.0; ship safetensors, GGUF, ONNX, OpenVINO; training on Modal. User said
 - training.score now reuses a finished log for the same clips, so a rerun resumes. Rerun only when the user asks:
   `cd /Volumes/SDrive/Rumble-2.2 && RUMBLE_ROOT=$PWD/data HF_HUB_OFFLINE=1 .venv/bin/python -c "import json, mix; print(json.dumps(mix.evaluate(lambda: None)['gate'], indent=2))"`
 - Still to do after it: check_formats.py, the four cards, and the HF upload.
+
+## 2026-12-08: evaluation, formats, release
+- The memory stall came from MPS caching a graph per input shape plus all audio held at once. Fixes: lazy per-set loading, per-batch log flush, and eval22.sh, which runs one process per group of sets.
+- Gate FAILED (data/run/metrics.json). FLEURS test:
+  - Welsh: 36.39, against 2.1 38.23 and base 44.09.
+  - Swahili: 28.39, against 2.1 26.63.
+  - Every distilled language is worse than base or within noise.
+  - Hindi, Turkish, Swedish and Indonesian are worse beyond noise.
+- Common Voice test:
+  - Welsh: 2.2 38.34, 2.1 56.03, base 47.30.
+  - Swahili: 2.2 42.56, 2.1 47.46, base 77.72.
+- Thai was rescored by characters (base 8.81, 2.2 9.31; the interval includes 0).
+- Format check: 20 clips × 6 languages, in work/formats.json.
+  - OpenVINO FP16/INT8 ≈ Transformers.
+  - GGUF Q8_0/Q5_K_M are close, but Swahili runs 3–4.5 points worse.
+  - GGUF Q4_K_M is bad: about +8 Welsh, +12 Swahili.
+  - sherpa-onnx is 3–6 points worse on Welsh. It's a front-end difference: the same graphs in OpenVINO match.
+- sherpa-onnx needed the base tokenizer_config.json, because the slim transformers 5 file has no added-token table. It's now copied into all release folders; merge and export always copy it.
+- Uploaded Rumble-2.2, -GGUF, -ONNX and -OpenVINO (public). The cards state FAILED. Added a pointer on the Rumble-2.1 card.
