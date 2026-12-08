@@ -1,4 +1,5 @@
 """Rumble-2.2: one multilingual LoRA (Welsh, Swahili, Cohere-distilled languages) merged into Rumble-2-Flash."""
+import gc
 import json
 import random
 import time
@@ -11,7 +12,7 @@ from peft import LoraConfig, PeftModel, get_peft_model
 from distill import keep
 from rumble import load_base, load_route
 from settings import (BASE, REV, LANGUAGES, COHERE_LANGS, CHARS, CONTROLS22, DISTILL, SEED)
-from training import ROOT, read_split, score, supervised_batch, tokens, wave
+from training import ROOT, finished_log, read_split, score, supervised_batch, tokens, wave
 
 RUN = ROOT / "run"
 CODE2LOCALE = {code: loc for loc, (_, code) in COHERE_LANGS.items()}
@@ -175,42 +176,54 @@ def read_log(path):
     return [json.loads(line) for line in path.open()]
 
 
-def evaluate(commit, limit=300):
-    """FLEURS test: original vs Rumble-2.2 everywhere, plus Rumble-2.1's routes for Welsh and Swahili."""
+def evaluate(commit, limit=300, only=None):
+    """FLEURS test: original vs Rumble-2.2 everywhere, plus Rumble-2.1's routes for Welsh and Swahili.
+    Audio is read one set at a time and a model is loaded only if one of its logs is unfinished,
+    so a rerun resumes cheaply and the run fits in 16 GB."""
     out = RUN / "eval"
     out.mkdir(parents=True, exist_ok=True)
     sets = {loc: (name, False) for loc, name in LANGUAGES.items()}
     sets |= {loc: (name, loc in CHARS) for loc, (name, _) in COHERE_LANGS.items()}
     sets |= {loc: (name, False) for loc, name in CONTROLS22.items()}
-    data = {}
-    for loc in sets:
-        rows = read_split(loc, "test")
+    sets |= {f"cv-{code}": (name, False) for code, name in CV_LANGS.values()}
+
+    def rows_for(key):
+        if key.startswith("cv-"):
+            rows = random.Random(SEED).sample(cv_rows(key[3:], "test"), 500)
+            return [dict(audio=r["audio"], raw_transcription=r["sentence"], path=r["path"],
+                         num_samples=len(r["audio"]["bytes"])) for r in rows]
+        rows = read_split(key, "test")
         # Welsh and Swahili use the full test split, like Rumble-2.1; the rest a fixed sample.
-        data[loc] = rows if loc in LANGUAGES else random.Random(SEED).sample(rows, min(limit, len(rows)))
+        return rows if key in LANGUAGES else random.Random(SEED).sample(rows, min(limit, len(rows)))
+
+    routes = set(LANGUAGES) | {f"cv-{code}" for code, _ in CV_LANGS.values()}
     report = {}
     for tag, path in (("base", ROOT / "base"), ("rumble-2.2", RUN / "merged")):
-        model, processor = load_base(str(path))
-        for loc, (name, chars) in sets.items():
-            report.setdefault(loc, {})[tag] = score(model, processor, data[loc], name,
-                                                    out / f"{tag}-{loc}.jsonl", chars=chars)
-            if tag == "base" and loc in LANGUAGES:
-                routed = load_route(model, ROOT / "rumble21" / "results", name)
-                report[loc]["rumble-2.1"] = score(routed, processor, data[loc], name,
-                                                  out / f"rumble-2.1-{loc}.jsonl")
-                model = routed.unload()
-        # Common Voice test (Welsh, Swahili): a second, different read-speech set
-        for loc, (code, name) in CV_LANGS.items():
-            rows = random.Random(SEED).sample(cv_rows(code, "test"), 500)
-            rows = [dict(audio=r["audio"], raw_transcription=r["sentence"], path=r["path"],
-                         num_samples=len(r["audio"]["bytes"])) for r in rows]
-            key = f"cv-{code}"
-            report.setdefault(key, {})[tag] = score(model, processor, rows, name, out / f"{tag}-{key}.jsonl")
-            if tag == "base":
-                routed = load_route(model, ROOT / "rumble21" / "results", name)
-                report[key]["rumble-2.1"] = score(routed, processor, rows, name, out / f"rumble-2.1-{key}.jsonl")
-                model = routed.unload()
-        del model
+        model = processor = None
+        for key, (name, chars) in sets.items():
+            if only and key not in only:
+                continue
+            rows = rows_for(key)
+            jobs = [(tag, False)] + ([("rumble-2.1", True)] if tag == "base" and key in routes else [])
+            for label, routed in jobs:
+                log = out / f"{label}-{key}.jsonl"
+                if model is None and finished_log(log, rows) is None:
+                    model, processor = load_base(str(path))
+                use = model
+                if routed and model is not None:
+                    use = load_route(model, ROOT / "rumble21" / "results", name)
+                report.setdefault(key, {})[label] = score(use, processor, rows, name, log, chars=chars)
+                if routed and model is not None:
+                    model = use.unload()
+            del rows
+            gc.collect()
+        model = processor = None
+        gc.collect()
+        if torch.backends.mps.is_available():
+            torch.mps.empty_cache()
         commit()
+    if only:  # partial run: logs only, metrics come from a full (reusing) run
+        return report
     for loc, r in report.items():
         tag = "rumble-2.1" if "rumble-2.1" in r else "base"
         r["reference"] = tag

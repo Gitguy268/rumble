@@ -53,21 +53,31 @@ def tokens(text, chars=False):
     return list("".join(words)) if chars else words
 
 
+def finished_log(logfile, rows):
+    """The log's rows if it already holds exactly these clips, else None."""
+    if not logfile.exists():
+        return None
+    done = [json.loads(line) for line in logfile.open()]
+    names = [Path(row["path"]).name for row in sorted(rows, key=lambda row: row["num_samples"])]
+    return done if [d["path"] for d in done] == names else None
+
+
 def score(model, processor, rows, language, logfile, decoder=decode, chars=False):
     errors = words = 0
     ordered = sorted(rows, key=lambda row: row["num_samples"])
-    if logfile.exists():  # resume: a finished log for the same clips is reused
-        done = [json.loads(line) for line in logfile.open()]
-        if [d["path"] for d in done] == [Path(row["path"]).name for row in ordered]:
-            result = dict(utterances=len(rows), errors=sum(d["errors"] for d in done),
-                          words=sum(d["words"] for d in done))
-            result["wer_pct"] = 100*result["errors"]/result["words"]
-            print(logfile.name, result, "(reused)", flush=True)
-            return result
+    done = finished_log(logfile, rows)
+    if done is not None:  # resume: a finished log for the same clips is reused
+        result = dict(utterances=len(rows), errors=sum(d["errors"] for d in done),
+                      words=sum(d["words"] for d in done))
+        result["wer_pct"] = 100*result["errors"]/result["words"]
+        print(logfile.name, result, "(reused)", flush=True)
+        return result
     with logfile.open("w") as file:
         for i in range(0, len(ordered), 12):
             batch = ordered[i:i+12]
             outputs = decoder(model, processor, [wave(row) for row in batch], language)
+            if torch.backends.mps.is_available():  # MPS keeps every batch shape cached otherwise
+                torch.mps.empty_cache()
             for row, output in zip(batch, outputs, strict=True):
                 reference = row["raw_transcription"]
                 reference_words = tokens(reference, chars)
@@ -77,6 +87,7 @@ def score(model, processor, rows, language, logfile, decoder=decode, chars=False
                 file.write(json.dumps(dict(path=Path(row["path"]).name, reference=reference,
                                            hypothesis=output, errors=distance, words=len(reference_words)),
                                       ensure_ascii=False) + "\n")
+            file.flush()  # exFAT block size makes the default buffer hold hundreds of lines
     result = dict(utterances=len(rows), errors=errors, words=words, wer_pct=100*errors/words)
     print(logfile.name, result, flush=True)
     return result
