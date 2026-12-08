@@ -99,18 +99,20 @@ def main():
     # name -> factory returning (transcribe function, cleanup); built one at a time to keep memory low
     engines = {}
     if args.model:
-        engines["Transformers (BF16)"] = lambda: (transformers_engine(args.model), None)
+        engines["Transformers (safetensors, MPS fp16)"] = lambda: (transformers_engine(args.model), None)
     if args.gguf:
         g = Path(args.gguf)
-        for quant in ("BF16", "Q8_0", "Q4_K_M"):
+        for quant, mm in (("BF16", "F16"), ("Q8_0", "F16"), ("Q5_K_M", "F16"), ("Q4_K_M", "F16"), ("Q4_K_M", "Q8_0")):
             if (g / f"{args.name}-{quant}.gguf").exists():
-                engines[f"GGUF {quant} + mmproj F16 (llama.cpp)"] = (
-                    lambda q=quant: gguf_engine(g, f"{args.name}-{q}.gguf", f"mmproj-{args.name}-F16.gguf"))
+                engines[f"GGUF {quant} + mmproj {mm} (llama.cpp)"] = (
+                    lambda q=quant, m=mm: gguf_engine(g, f"{args.name}-{q}.gguf", f"mmproj-{args.name}-{m}.gguf"))
     if args.onnx:
         engines["ONNX FP32 (sherpa-onnx)"] = lambda: (sherpa_engine(Path(args.onnx), False), None)
         engines["ONNX INT8 (sherpa-onnx)"] = lambda: (sherpa_engine(Path(args.onnx), True), None)
     if args.openvino:
         engines["OpenVINO FP16 (ov_transcribe.py)"] = lambda: (openvino_engine(Path(args.openvino)), None)
+        if (Path(args.openvino) / "int8").exists():
+            engines["OpenVINO INT8 weights (ov_transcribe.py)"] = lambda: (openvino_engine(Path(args.openvino) / "int8"), None)
     out = Path("work/formats.json")
     report = json.loads(out.read_text()) if out.exists() else {}
     for name, make in engines.items():

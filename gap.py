@@ -29,7 +29,7 @@ def cohere_decode(model, processor, waves, language, mode="verbatim"):
     return processor.decode(out, skip_special_tokens=True, audio_chunk_index=inputs["audio_chunk_index"])
 
 
-def main(name, split="validation", n=60, base="/Volumes/SDrive/Rumble-2.1/base"):
+def main(name, split="validation", n=60, base="data/base"):
     n = int(n)
     out = Path("work/gap") / split
     out.mkdir(parents=True, exist_ok=True)
