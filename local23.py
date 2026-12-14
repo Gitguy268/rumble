@@ -31,6 +31,7 @@ GUARD = ["hi_in", "tr_tr", "sv_se", "id_id", "ar_eg", "el_gr"]  # 2.2 drifted he
 SELECT_N, GUARD_N, REPLAY_N = 72, 24, 100
 CV_CAP, FLEURS_REPEAT, REPLAY_REPEAT = 15000, 2, 3
 BATCH, MICRO, LR, SAVE_EVERY, CHECKS = 8, 4, 2e-4, 250, 4
+SCALES, RESTART = (1.0, 0.75, 0.5), 75
 LOSS_SCALE = 1024.0  # fp16 base on MPS: static scale keeps small activation grads from underflowing
 
 
@@ -120,12 +121,14 @@ def build():
     print(counts, flush=True)
 
 
-def batches():
-    """Fixed order (the file is pre-shuffled), one row group in memory at a time."""
+def batches(start=0):
+    """Fixed order (the file is pre-shuffled), one row group in memory at a time; start = batch to begin at."""
     f = pq.ParquetFile(TRAIN)
-    for g in range(f.num_row_groups):
+    per_group = f.metadata.row_group(0).num_rows // BATCH  # 64-row groups hold whole batches
+    assert f.metadata.row_group(0).num_rows % BATCH == 0, "row groups must hold whole batches"
+    for g in range(start // per_group, f.num_row_groups):
         rows = f.read_row_group(g).to_pylist()
-        for i in range(0, len(rows), BATCH):
+        for i in range(0 if g > start // per_group else start % per_group * BATCH, len(rows), BATCH):
             yield [dict(audio={"bytes": r["audio"]}, raw_transcription=r["text"], language=r["language"])
                    for r in rows[i:i+BATCH]]
 
@@ -185,10 +188,8 @@ def train(bench=False, budget_s=8 * 3600):
         print("resumed at step", step, "of", steps, flush=True)
     history = state.get("history", [])
     check_at = {steps * (i + 1) // CHECKS for i in range(CHECKS)}
-    started, skipped = time.time(), 0
-    for n, batch in enumerate(batches()):
-        if n < step:
-            continue
+    started, skipped, start_step = time.time(), 0, step
+    for batch in batches(step):
         if step >= steps:
             break
         model.train()
@@ -211,10 +212,10 @@ def train(bench=False, budget_s=8 * 3600):
         step += 1
         if step % 25 == 0:
             torch.mps.empty_cache()  # one cached graph per padded shape otherwise
-            rate = (step - state.get("step", 0)) / (time.time() - started)
+            rate = (step - start_step) / (time.time() - started)
             print(f"step {step}/{steps} loss {loss.item():.4f} {rate:.3f} steps/s skipped {skipped} "
                   f"mps {torch.mps.driver_allocated_memory() / 2**30:.1f} GiB", flush=True)
-        if bench and step - state.get("step", 0) >= 40:
+        if bench and step - start_step >= 40:
             rate = 40 / (time.time() - started)
             print(f"BENCH {rate:.3f} steps/s -> {int(rate * budget_s)} steps in {budget_s / 3600:.0f} h "
                   f"(one pass = {total})", flush=True)
@@ -227,23 +228,40 @@ def train(bench=False, budget_s=8 * 3600):
         if step % SAVE_EVERY == 0 or step in check_at or step == steps:
             if step in check_at:
                 model.eval()
-                history.append(dict(step=step, **validate(model, processor, step)))
-                print("validation", history[-1], flush=True)
-                if choose(history, state["base"])["step"] == step:
-                    model.peft_config["default"].base_model_name_or_path = BASE
-                    model.peft_config["default"].revision = REV
-                    model.save_pretrained(RUN / "adapter")
+                lora = {n: p.detach().clone() for n, p in model.named_parameters() if "lora_B" in n}
+                for s in SCALES:  # full-scale LoRA drifted the guard languages; a scaled-down merge may not
+                    scale_lora(model, lora, s)
+                    history.append(dict(step=step, scale=s, **validate(model, processor, f"{step}-s{s}")))
+                    print("validation", history[-1], flush=True)
+                scale_lora(model, lora, 1.0)
+                model.peft_config["default"].base_model_name_or_path = BASE
+                model.peft_config["default"].revision = REV
+                model.save_pretrained(RUN / f"adapter-{step}")
             ckpt.mkdir(exist_ok=True)
             torch.save(get_peft_model_state_dict(model), ckpt / "lora.pt")
             torch.save(dict(optimizer=optimizer.state_dict(), schedule=schedule.state_dict()), ckpt / "optim.pt")
             state.update(step=step, steps=steps, history=history)
             (RUN / "state.json").write_text(json.dumps(state, indent=2))
+            if step < steps:
+                sys.exit(RESTART)  # MPS memory creeps into swap (0.31 -> 0.15 steps/s); a fresh process resumes here
     print("trained; chosen", choose(history, state["base"]), flush=True)
 
 
+def scale_lora(model, lora, s):
+    with torch.no_grad():
+        for n, p in model.named_parameters():
+            if n in lora:
+                p.copy_(lora[n] * s)
+
+
 def merge():
+    state = json.loads((RUN / "state.json").read_text())
+    pick = choose(state["history"], state["base"])
+    print("merging", pick, flush=True)
     model, processor = load_base(str(ROOT / "base"))
-    model = PeftModel.from_pretrained(model, RUN / "adapter").merge_and_unload()
+    model = PeftModel.from_pretrained(model, RUN / f"adapter-{pick['step']}")
+    scale_lora(model, {n: p.detach().clone() for n, p in model.named_parameters() if "lora_B" in n}, pick["scale"])
+    model = model.merge_and_unload()
     model.to(torch.bfloat16).save_pretrained(RUN / "merged")
     processor.save_pretrained(RUN / "merged")
     mix.complete_from_base(ROOT / "base", RUN / "merged")

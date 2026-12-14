@@ -24,8 +24,10 @@ def test_gate_23():
 
 
 def test_batches_read_in_file_order(tmp_path, monkeypatch):
-    rows = [dict(audio=b"x", text=str(i), language="Welsh", path=str(i)) for i in range(20)]
-    pq.write_table(pa.Table.from_pylist(rows), tmp_path / "t.parquet", row_group_size=6)
+    rows = [dict(audio=b"x", text=str(i), language="Welsh", path=str(i)) for i in range(40)]
+    pq.write_table(pa.Table.from_pylist(rows), tmp_path / "t.parquet", row_group_size=16)
     monkeypatch.setattr(local23, "TRAIN", tmp_path / "t.parquet")
-    texts = [r["raw_transcription"] for b in local23.batches() for r in b]
-    assert texts == [str(i) for i in range(20)]
+    every = list(local23.batches())
+    assert [r["raw_transcription"] for b in every for r in b] == [str(i) for i in range(40)]
+    for start in range(len(every)):  # a resumed run sees exactly the batches it had not trained on
+        assert list(local23.batches(start)) == every[start:]
