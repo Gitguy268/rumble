@@ -21,7 +21,7 @@ CV_CAP, DISTILL_CAP = 6000, 1000  # clips per language
 
 
 def cv_rows(code, split):
-    files = sorted((ROOT / "cv" / code / split).glob("**/*.parquet"))
+    files = sorted(f for f in (ROOT / "cv" / code / split).glob("**/*.parquet") if not f.name.startswith("._"))
     rows = []
     for f in files:
         rows += pq.read_table(f, columns=["path", "audio", "sentence"]).to_pylist()
@@ -177,7 +177,7 @@ def read_log(path):
     return [json.loads(line) for line in path.open()]
 
 
-def evaluate(commit, limit=300, only=None):
+def evaluate(commit, limit=300, only=None, tag="rumble-2.2"):
     """FLEURS test: original vs Rumble-2.2 everywhere, plus Rumble-2.1's routes for Welsh and Swahili.
     Audio is read one set at a time and a model is loaded only if one of its logs is unfinished,
     so a rerun resumes cheaply and the run fits in 16 GB."""
@@ -199,13 +199,13 @@ def evaluate(commit, limit=300, only=None):
 
     routes = set(LANGUAGES) | {f"cv-{code}" for code, _ in CV_LANGS.values()}
     report = {}
-    for tag, path in (("base", ROOT / "base"), ("rumble-2.2", RUN / "merged")):
+    for model_tag, path in (("base", ROOT / "base"), (tag, RUN / "merged")):
         model = processor = None
         for key, (name, chars) in sets.items():
             if only and key not in only:
                 continue
             rows = rows_for(key)
-            jobs = [(tag, False)] + ([("rumble-2.1", True)] if tag == "base" and key in routes else [])
+            jobs = [(model_tag, False)] + ([("rumble-2.1", True)] if model_tag == "base" and key in routes else [])
             for label, routed in jobs:
                 log = out / f"{label}-{key}.jsonl"
                 if model is None and finished_log(log, rows) is None:
@@ -226,10 +226,10 @@ def evaluate(commit, limit=300, only=None):
     if only:  # partial run: logs only, metrics come from a full (reusing) run
         return report
     for loc, r in report.items():
-        tag = "rumble-2.1" if "rumble-2.1" in r else "base"
-        r["reference"] = tag
-        r["delta_95pct_points"] = paired_interval(read_log(out / f"{tag}-{loc}.jsonl"),
-                                                  read_log(out / f"rumble-2.2-{loc}.jsonl"))
+        ref = "rumble-2.1" if "rumble-2.1" in r else "base"
+        r["reference"] = ref
+        r["delta_95pct_points"] = paired_interval(read_log(out / f"{ref}-{loc}.jsonl"),
+                                                  read_log(out / f"{tag}-{loc}.jsonl"))
     report["gate"] = gate(report)
     (RUN / "metrics.json").write_text(json.dumps(report, indent=2))
     commit()

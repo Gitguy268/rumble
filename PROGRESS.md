@@ -62,3 +62,31 @@ Apache-2.0; ship safetensors, GGUF, ONNX, OpenVINO; training on Modal. User said
   - sherpa-onnx is 3–6 points worse on Welsh. It's a front-end difference: the same graphs in OpenVINO match.
 - sherpa-onnx needed the base tokenizer_config.json, because the slim transformers 5 file has no added-token table. It's now copied into all release folders; merge and export always copy it.
 - Uploaded Rumble-2.2, -GGUF, -ONNX and -OpenVINO (public). The cards state FAILED. Added a pointer on the Rumble-2.1 card.
+
+# Rumble-2.3 (branch rumble-2.3, started 2026-12-14)
+
+Goal (user): improve Rumble-2.2, train the small model on this Mac (M4, 16 GB, MPS), keep everything on SDrive,
+publish public on HF (Rumble-2.3, -GGUF, -ONNX, -OpenVINO) and GitHub (new repo Gitguy268/rumble for all versions).
+
+## Changes against 2.2 (why: data/run/metrics.json)
+- No Cohere distillation (13 languages came out equal or worse than base).
+- Replay: base-model transcripts of 100 FLEURS validation clips × 20 languages (data/replay), ×3 in the mix,
+  so the LoRA learns "no change" there. Selection/guard clips are held out of replay; FLEURS test is never used.
+- Data: FLEURS cy/sw train ×2 + Common Voice 17 cy/sw 15k clips each (train + validated, no CV test speakers or
+  sentences) + replay = 48,994 rows (data/train23.json), pre-shuffled in data/train23.parquet (row groups of 64).
+- Checkpoint choice on cy+sw validation (72 each) with a guard: hi/tr/sv/id/ar/el validation errors within 3% of base.
+- Gate: cy and sw beat 2.1 on FLEURS and CV test (interval below 0); nothing else worse than base (interval above 0).
+- FLEURS refs/convert/parquet was regenerated after 2.2 (new pin d5f215a); all 38 local val/test files byte-identical.
+
+## Local training notes (MPS)
+- fp16 base + fp32 LoRA, static loss scale 1024 (skip step on overflow), batch 8 as 2 micro-batches of 4.
+- Memory: full-vocabulary logits on long clips spiked the process to 19 GB and swapped (0.03 steps/s).
+  Fix: transcript_loss (logits_to_keep for the left-padded transcript tail; equals the full loss, work/losscheck23.py)
+  + audio padded to 5 s buckets and tokens to multiples of 32. Now 0.30 steps/s steady, peak < 10 GB.
+- Run: `RUMBLE_ROOT=$PWD/data HF_HUB_OFFLINE=1 caffeinate -i .venv/bin/python local23.py train` (resumes from
+  data/run23/ckpt every 250 steps; state in data/run23/state.json). Log: work/train23.log.
+- Exports: `export23.sh` (local, venv ~/.venvs/rumble-export); the llama.cpp converter runs locally fine now.
+
+## Log
+- 2026-12-14: deleted work/{release,hf,dl,export-base-dl,ov-base} (user approved; all on HF). Replay done, data built.
+- 2026-12-14 18:55: training started (one pass ≈ 6,125 steps ≈ 5.7 h).

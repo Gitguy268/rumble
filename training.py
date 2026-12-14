@@ -93,14 +93,23 @@ def score(model, processor, rows, language, logfile, decoder=decode, chars=False
     return result
 
 
-def supervised_batch(model, processor, batch, prompt=None):
+def supervised_batch(model, processor, batch, prompt=None, bucket_s=None, text_multiple=None):
     # The ASR delimiter is a special token. Supervise only the transcript and the end token.
     # Without a fixed prompt each row carries its own language (mixed-language batches).
+    # bucket_s / text_multiple: pad audio (with silence) and tokens to a few fixed shapes, because MPS keeps
+    # a compiled graph per input shape and memory grows without bound otherwise.
     separator_id = processor.tokenizer.convert_tokens_to_ids("<asr_text>")
     texts = [(prompt or prompt_for(processor, row["language"])) + row["raw_transcription"].strip() + "<|im_end|>"
              for row in batch]
-    inputs = processor(text=texts, audio=[wave(row) for row in batch], sampling_rate=16000,
-                       padding=True, return_tensors="pt").to(model.device, dtype=model.dtype)
+    waves = [wave(row) for row in batch]
+    extra = {}
+    if bucket_s:
+        size = int(bucket_s * 16000 * -(-max(len(w) for w in waves) // (bucket_s * 16000)))
+        waves = [np.pad(w, (0, size - len(w))) for w in waves]
+    if text_multiple:
+        extra["pad_to_multiple_of"] = text_multiple
+    inputs = processor(text=texts, audio=waves, sampling_rate=16000,
+                       padding=True, return_tensors="pt", **extra).to(model.device, dtype=model.dtype)
     ids = inputs.input_ids
     markers = ids.eq(separator_id)
     if not (markers.sum(1) == 1).all():
