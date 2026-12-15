@@ -1,62 +1,133 @@
 <div align="center">
 
-# Rumble-2.1
+# Rumble
 
-Rumble-2-Flash speech recognition with Welsh and Swahili adapters.
+Welsh and Swahili speech recognition on top of Rumble-2-Flash, one version at a time.
 
-[![CI](https://github.com/Gitguy268/rumble-2.1/actions/workflows/ci.yml/badge.svg)](https://github.com/Gitguy268/rumble-2.1/actions/workflows/ci.yml)
-[![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
-[![Hugging Face](https://img.shields.io/badge/weights-Hugging%20Face-yellow)](https://huggingface.co/Lucasgitguy-co/Rumble-2.1)
+[Versions](#versions) · [Results](#results) · [Install](#install) · [Use it](#use-it) · [Reproduce](#reproduce)
+
+[![CI](https://github.com/Gitguy268/rumble/actions/workflows/ci.yml/badge.svg)](https://github.com/Gitguy268/rumble/actions/workflows/ci.yml)
+[![Code licence](https://img.shields.io/badge/code-MIT-blue)](LICENSE)
+[![Weights licence](https://img.shields.io/badge/weights-Apache%202.0-blue)](https://huggingface.co/Lucasgitguy-co/Rumble-2.3)
+[![Hugging Face](https://img.shields.io/badge/weights-Hugging%20Face-yellow)](https://huggingface.co/Lucasgitguy-co/Rumble-2.3)
 
 </div>
 
-Rumble-2.1 uses Reson8/Rumble-2-Flash and two language-specific decoder LoRA adapters. Select Welsh or Swahili by name or ISO code. Other language selections and automatic detection use the original model. Each new route requires a passing held-out evaluation in its metrics file.
+This is the code behind my Rumble models. Each one starts from [Reson8/Rumble-2-Flash](https://huggingface.co/Reson8/Rumble-2-Flash), a 0.6B Qwen3-ASR model, and tries to make it better at Welsh and Swahili without making it worse at everything else. The weights are on Hugging Face. I publish every version with its gate result, pass or fail.
 
-## Weights
+## Versions
 
-The trained weights are on [Hugging Face](https://huggingface.co/Lucasgitguy-co/Rumble-2.1), with [GGUF](https://huggingface.co/Lucasgitguy-co/Rumble-2.1-GGUF) and [MLX](https://huggingface.co/Lucasgitguy-co/Rumble-2.1-MLX) versions. To put them where the code expects them, run this from the project folder (`pip install huggingface_hub` gives you `hf`):
+| Version | What it is | Gate | Weights |
+|---|---|---|---|
+| 2.3 | One LoRA merged at half strength, trained on FLEURS and Common Voice plus replay of the base model's own transcripts in 20 languages. Trained on a 16 GB MacBook. | Failed | [Rumble-2.3](https://huggingface.co/Lucasgitguy-co/Rumble-2.3), [GGUF](https://huggingface.co/Lucasgitguy-co/Rumble-2.3-GGUF), [ONNX](https://huggingface.co/Lucasgitguy-co/Rumble-2.3-ONNX), [OpenVINO](https://huggingface.co/Lucasgitguy-co/Rumble-2.3-OpenVINO) |
+| 2.2 | One merged LoRA for Welsh, Swahili and 13 languages distilled from Cohere Transcribe 2.0. | Failed | [Rumble-2.2](https://huggingface.co/Lucasgitguy-co/Rumble-2.2) and its GGUF, ONNX and OpenVINO repos |
+| 2.1 | The original model plus two separate LoRA adapters, picked by language. | Passed | [Rumble-2.1](https://huggingface.co/Lucasgitguy-co/Rumble-2.1), code at [rumble-2.1](https://github.com/Gitguy268/rumble-2.1) |
+
+The `main` branch is 2.3. The 2.2 and 2.1 work is in the history.
+
+## Results
+
+Word error rate in percent on the FLEURS and Common Voice 17 test sets, lower is better. All four models were scored on the same clips with the same code.
+
+| Test set | Rumble-2-Flash | 2.1 | 2.2 | 2.3 |
+|---|---:|---:|---:|---:|
+| Welsh, FLEURS (1,021 clips) | 44.09 | 38.23 | 36.39 | 33.39 |
+| Welsh, Common Voice (500) | 47.30 | 56.03 | 38.34 | 34.05 |
+| Swahili, FLEURS (487) | 65.84 | 26.63 | 28.39 | 30.80 |
+| Swahili, Common Voice (500) | 77.72 | 47.46 | 42.56 | 44.76 |
+
+For Welsh, use 2.3. For Swahili, 2.1 is best on read speech and 2.2 on Common Voice. For any other language, use Rumble-2-Flash itself.
+
+2.3 failed its gate on two counts. Swahili on FLEURS is behind 2.1. Greek, Italian, Russian and Hindi are 0.3 to 0.8 points worse than the base model, with the whole 95% interval above zero. That is less drift than 2.2 had: Hindi went from +1.8 to +0.8 points, and Turkish, Swedish and Indonesian are back within noise. The [Rumble-2.3 card](https://huggingface.co/Lucasgitguy-co/Rumble-2.3) has all 22 FLEURS languages with intervals.
+
+<details>
+<summary>What 2.3 changed, and why</summary>
+
+I took these from 2.2's own numbers.
+
+1. I dropped the Cohere distillation. All 13 distilled languages came out equal to or worse than the base in 2.2.
+2. I added replay against drift: 100 FLEURS validation clips in each of 20 languages, transcribed by the base model, make up 12% of the training rows. Their target is what the base model already says.
+3. Checkpoints are chosen on Welsh and Swahili validation only. Six languages that drifted in 2.2 serve as a guard, and their total errors may not grow more than 3% over the base.
+4. I used more Common Voice: 15,000 clips each for Welsh and Swahili.
+5. Replay alone did not hold the guard. Every full-strength checkpoint was 26 to 28% over it. So each check was also scored with the LoRA scaled to 0.75 and 0.5. The release is the last checkpoint at 0.5, the strongest setting that stayed inside the guard. At full strength it reached 19 WER on Swahili validation, but the other languages moved too far.
+
+</details>
+
+## Install
+
+You need Python 3.11. The model itself is on Hugging Face; this repo is only needed to run my scripts or retrain.
 
 ```sh
-hf download Lucasgitguy-co/Rumble-2.1 --include "results/*" --local-dir .
-```
-
-## Held-out FLEURS results
-
-| Language | Test recordings | Rumble-2-Flash WER | Rumble-2.1 WER |
-|---|---:|---:|---:|
-| Welsh | 1,021 | 44.66% | 38.04% |
-| Swahili | 487 | 65.86% | 26.65% |
-| English | 32 | 3.67% | 3.67% |
-| Dutch | 32 | 4.89% | 4.89% |
-
-The English and Dutch checks produced identical transcripts for every recording. Other original languages use the base weights and were outside this evaluation. The new adapters require an explicit language selection. The verified counts, per-utterance predictions, and adapter hashes accompany this release.
-
-## Transcribe a recording
-
-Use Python 3.11 in the project directory. The first run downloads the pinned base revision from Hugging Face. The two adapters are on [Hugging Face](https://huggingface.co/Lucasgitguy-co/Rumble-2.1).
-
-```sh
+git clone https://github.com/Gitguy268/rumble.git
+cd rumble
 python3.11 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
-python rumble.py recording.wav --language Welsh
-python rumble.py recording.wav --language sw
 ```
 
-Recordings are decoded to mono at 16 kHz. Use utterance-length recordings. CUDA uses BF16. The CPU fallback uses FP32.
+## Use it
 
-## Reproduce the experiment on Modal
+Rumble-2.3 is a plain Transformers model, so you don't need this repo to use it:
 
-Install the Modal client in a Python environment with access to your workspace. From the project directory, run the following commands. The first stages the pinned weights and speech data. The second runs training and evaluation. Both use the volume `rumble-2-1-artifacts`.
+```python
+import librosa, torch
+from transformers import AutoModelForMultimodalLM, AutoProcessor
+
+repo = "Lucasgitguy-co/Rumble-2.3"
+processor = AutoProcessor.from_pretrained(repo)
+model = AutoModelForMultimodalLM.from_pretrained(repo, dtype=torch.bfloat16).eval()
+
+audio, _ = librosa.load("recording.wav", sr=16000, mono=True)
+prompt = processor.apply_chat_template([{"role": "user", "content": [{"type": "audio"}]}],
+                                       language="Welsh", tokenize=False, add_generation_prompt=True)
+inputs = processor(text=[prompt], audio=[audio], return_tensors="pt", sampling_rate=16000).to(model.device, dtype=model.dtype)
+ids = model.generate(**inputs, do_sample=False, max_new_tokens=512)
+print(processor.decode(ids[:, inputs.input_ids.shape[1]:], return_format="transcription_only")[0])
+```
+
+For llama.cpp, sherpa-onnx and OpenVINO, each format repo linked above has a run section. `rumble.py` here is the 2.1 transcriber with its per-language adapters.
+
+## Reproduce
+
+I trained 2.3 on a MacBook with an Apple M4 and 16 GB, using torch 2.15, transformers 5.28.0.dev0 and peft 0.22. Everything goes to `data/`, so set `RUMBLE_ROOT` to put it somewhere else. Plan for about 30 GB free.
 
 ```sh
-modal run cloud.py::prepare
-modal run cloud.py::run
-modal volume get rumble-2-1-artifacts results
+export RUMBLE_ROOT=$PWD/data
+python prepare23.py        # base model, 2.1 adapters, FLEURS and Common Voice
+python local23.py replay   # base-model transcripts for the 20 replay languages
+python local23.py build    # the training mix, data/train23.parquet
+./train23.sh               # trains, restarting the process after every checkpoint
+python local23.py merge    # best checkpoint and scale, merged in BF16
+./eval23.sh                # FLEURS and Common Voice test, metrics.json and the gate
+./export23.sh              # GGUF, ONNX, OpenVINO
 ```
 
-Each adapter trains for two epochs on its language's FLEURS train split. A fixed sample of 72 validation utterances selects the checkpoint with the lower WER. The original model and the selected checkpoint then transcribe the full test split with the same language hint and greedy decoding. Corpus WER is total word edits divided by total reference words. Scoring case-folds Unicode text, normalizes apostrophes, replaces other punctuation with spaces, and tokenizes on whitespace. Each test prediction is recorded in JSONL. English and Dutch use 32 randomly selected test utterances each to check routing. These measurements cover read speech.
+`export23.sh` needs a second venv with torch 2.9.1, transformers 5.25.0, onnx, onnxruntime, openvino and nncf, plus a llama.cpp checkout at commit 1579b0254 in `work/llama.cpp`. `check_formats.py` scores each exported file.
 
-The original checkpoint uses the Apache 2.0 license. [Reson8/Rumble-2-Flash](https://huggingface.co/Reson8/Rumble-2-Flash)
+2.2 was trained on Modal with `cloud22.py`, and 2.1 with `cloud.py`.
 
-Training and evaluation use the FLEURS corpus from Conneau et al., distributed under CC BY 4.0. Pinned revisions appear in `settings.py`. [Google FLEURS](https://huggingface.co/datasets/google/fleurs)
+<details>
+<summary>Tested / Not tested</summary>
+
+| Tested | How |
+|---|---|
+| Training, resume and merge on MPS | The full 2.3 run, restarted after every checkpoint |
+| Every FLEURS and Common Voice number above | `eval23.sh`; the per-clip logs are in `eval/` on the Hugging Face repo |
+| GGUF, ONNX and OpenVINO files | `check_formats.py`, 20 clips × 6 languages; the scores are on each card |
+| Unit tests | `pytest tests` (checkpoint choice, gate, batch order on resume) |
+
+| Not tested | Why |
+|---|---|
+| `prepare23.py` on an empty folder | My data was already on disk from 2.2, so only the 2.3 downloads ran |
+| Training on CUDA or CPU | I only ran 2.3 on Apple MPS |
+| The GGUF Q8_0 mmproj file | Only the F16 mmproj was scored for 2.3 |
+| OpenVINO on GPU or NPU | Only the CPU device was run |
+| Long recordings | Everything was scored on FLEURS and Common Voice utterances |
+
+</details>
+
+## Licences
+
+The code is MIT, see [LICENSE](LICENSE). The weights are Apache 2.0, like Rumble-2-Flash. Training and evaluation use [FLEURS](https://huggingface.co/datasets/google/fleurs) (CC BY 4.0) and [Common Voice 17](https://commonvoice.mozilla.org) (CC0, through the `fixie-ai/common_voice_17_0` mirror). 2.2 also used [YODAS2.1](https://huggingface.co/datasets/espnet/yodas2.1) (CC BY 4.0), with Cohere Transcribe 2.0 (Apache 2.0) as teacher.
+
+Contributions are welcome, see [CONTRIBUTING.md](CONTRIBUTING.md).

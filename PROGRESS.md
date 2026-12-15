@@ -83,10 +83,27 @@ publish public on HF (Rumble-2.3, -GGUF, -ONNX, -OpenVINO) and GitHub (new repo 
 - Memory: full-vocabulary logits on long clips spiked the process to 19 GB and swapped (0.03 steps/s).
   Fix: transcript_loss (logits_to_keep for the left-padded transcript tail; equals the full loss, work/losscheck23.py)
   + audio padded to 5 s buckets and tokens to multiples of 32. Now 0.30 steps/s steady, peak < 10 GB.
-- Run: `RUMBLE_ROOT=$PWD/data HF_HUB_OFFLINE=1 caffeinate -i .venv/bin/python local23.py train` (resumes from
+- Run: `caffeinate -i ./train23.sh` (local23.py train exits 75 after each save and the loop resumes it, from
   data/run23/ckpt every 250 steps; state in data/run23/state.json). Log: work/train23.log.
 - Exports: `export23.sh` (local, venv ~/.venvs/rumble-export); the llama.cpp converter runs locally fine now.
 
 ## Log
 - 2026-12-14: deleted work/{release,hf,dl,export-base-dl,ov-base} (user approved; all on HF). Replay done, data built.
 - 2026-12-14 18:55: training started (one pass ≈ 6,125 steps ≈ 5.7 h).
+- 2026-12-14 21:30: step 1531 check: cy 43.9 → 40.8, sw 66.5 → 28.8, but guard errors 416 vs base 325 (+28%);
+  sv/el diffs were real content errors, validation was in eval mode, all guard languages were in replay.
+  Scale test on that adapter: ×0.75 guard 358, ×0.5 guard 330 with better Welsh. Changed: every check validates the
+  LoRA at 1.0/0.75/0.5, keeps adapter-<step>, merge applies the chosen scale. Speed had fallen to ~0.15 steps/s
+  (swap creep); the trainer now exits after every save and train23.sh resumes it (back to 0.31).
+- 2026-12-15 06:45: trained. No full-scale check passed the guard (410–416). Chosen: step 6125 at 0.5
+  (val cy 35.5, sw 28.2, guard 329). Finer scales 0.55–0.65 on 4593/6125 all 340–347, over the limit.
+  data/train23.parquet deleted afterwards for disk (rebuild with `local23.py build`).
+- Test (eval23.sh, data/run23/metrics.json): **gate FAILED**.
+  - FLEURS cy 33.39 (2.1 38.23, 2.2 36.39), CV-cy 34.05 (2.2 38.34): best Welsh so far.
+  - FLEURS sw 30.80 (2.1 26.63, 2.2 28.39): fails. CV-sw 44.76 (2.1 47.46, 2.2 42.56).
+  - Worse than base beyond the interval: el +0.72, it +0.37, ru +0.53, hi +0.82 (2.2 had hi +1.77, tr/sv/id too).
+  - Thai rescored by characters: 9.10 vs base 8.81, within noise.
+- Formats (work/formats-2.3.json, 20 clips × 6 langs): ONNX/OpenVINO within ~1.5 of Transformers (the 2.2 sherpa
+  Welsh gap did not show up); GGUF Swahili ~3.5 behind; Q5_K_M Welsh −5.6. No Q4_K_M shipped; mmproj Q8_0 unscored.
+- Published HF Lucasgitguy-co/Rumble-2.3, -GGUF, -ONNX, -OpenVINO (public, FAILED on cards) and GitHub
+  Gitguy268/rumble (public, main = 2.3).

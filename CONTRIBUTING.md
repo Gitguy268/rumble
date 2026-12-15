@@ -6,7 +6,7 @@ Bug reports that include the command you ran, the full error and your OS, Python
 
 ```sh
 python -m compileall -q .
-# no extra tests
+python -m pytest tests   # needs requirements.txt installed
 ```
 
 Never commit model weights, checkpoints, datasets, caches or `.env` files. Weights live on Hugging Face. Do not add GPL, LGPL or AGPL code or dependencies. Keep pull requests small and focused.
