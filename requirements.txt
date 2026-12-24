@@ -1,4 +1,4 @@
-torch==2.9.1
+torch==2.16.0
 transformers==5.27.1
 peft==0.22.0
 soundfile
