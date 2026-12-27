@@ -38,6 +38,8 @@ Word error rate in percent on the FLEURS and Common Voice 17 test sets, lower is
 
 For Welsh, use 2.3. For Swahili, 2.1 is best on read speech and 2.2 on Common Voice. For any other language, use Rumble-2-Flash itself.
 
+For Welsh and Swahili there is now a better model: [cohere-transcribe-2x2-nano](https://huggingface.co/Lucasgitguy-co/cohere-transcribe-2x2-nano) scores 28.2 and 16.9 on the same FLEURS clips, and 28.5 and 23.8 on Common Voice.
+
 2.3 failed its gate on two counts. Swahili on FLEURS is behind 2.1. Greek, Italian, Russian and Hindi are 0.3 to 0.8 points worse than the base model, with the whole 95% interval above zero. That is less drift than 2.2 had: Hindi went from +1.8 to +0.8 points, and Turkish, Swedish and Indonesian are back within noise. The [Rumble-2.3 card](https://huggingface.co/Lucasgitguy-co/Rumble-2.3) has all 22 FLEURS languages with intervals.
 
 <details>
